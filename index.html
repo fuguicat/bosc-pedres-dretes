@@ -35,6 +35,7 @@ button{font:600 16px "Outfit",sans-serif;min-height:48px;padding:0 20px;border-r
 .maps button.on{background:rgba(242,180,92,.22);box-shadow:inset 0 0 0 2px var(--amber)}
 button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #msg{font-size:13px;opacity:.7;margin-top:10px}
+.pw{font-size:13px;opacity:.55;margin-top:12px}
 #load{position:fixed;inset:0;display:grid;place-items:center;font-size:15px;opacity:.7;pointer-events:none}
 </style>
 <canvas id="c"></canvas>
@@ -49,15 +50,16 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     <button data-map="platja">La platja de pedres</button>
   </div>
   <ul>
-    <li>Dues mans tancades a banda i banda de la pedra (o els dos gallets): agafar. Amb el raig, l'atraus de lluny</li>
-    <li>No cal ajupir-te: aguanta-la a sobre d'on la vols i deixa-la anar, i caurà dreta</li>
-    <li>Joystick esquerre: caminar (clica'l per ajupir-te) · Joystick dret: girar i teletransport</li>
-    <li>B o Y, o el rètol «Mapes»: menú de mapes i tornar a l'inici · A o X: reiniciar</li>
+    <li>Agafa la pedra amb les dues mans i mou-la i inclina-la com vulguis</li>
+    <li>Toca amb la punta una roca o una pedra dreta: apareix un nivell. Porta el punt taronja al cercle verd i aguanta: equilibri perfecte</li>
+    <li>Joystick esquerre: caminar (clica per ajupir-te) · Joystick dret: girar i teletransport</li>
+    <li>B o Y, o el rètol «Mapes»: mapes i tornar a l'inici · A o X: reiniciar</li>
   </ul>
   <div class="row">
     <button id="vr" disabled>Comprovant VR…</button>
     <button id="reset">Reiniciar</button>
   </div>
+  <div class="pw">Powered by FugaTech</div>
   <div id="msg">Sense ulleres: arrossega per girar la vista i tria un mapa per veure'l.</div>
 </div>
 
@@ -68,6 +70,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {XRHandModelFactory} from 'three/addons/webxr/XRHandModelFactory.js';
 {
 const V=THREE.Vector3,Q=THREE.Quaternion,UP=new V(0,1,0);
 const FEEL=0.08;
@@ -127,6 +130,16 @@ const detailTex=noiseTex(512,'#c4c4c4',['#ececec','#8e8e8e','#a9a9a9','#d6d6d6',
 const stoneTex=noiseTex(256,'#d6d1c6',['#a39d92','#efe9dc','#7f7a72','#c2b8a6'],2500,2.5,1);
 const mossTex=noiseTex(256,'#8a867a',['#5d6e3c','#6f7a48','#a9a496','#4e5a34','#77736a'],2200,5,1);
 const rockTex=noiseTex(256,'#c9c2b4',['#a8a091','#e2dccf','#8d8679','#b5ab98'],2600,3,1);
+// Real photo textures from Poly Haven (CC0), loaded at start; the drawn textures above are used until they arrive
+const PHURL=(id,k)=>`https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/${id}/${id}_${k}_1k.jpg`;
+const texLoader=new THREE.TextureLoader();texLoader.setCrossOrigin('anonymous');
+const phBase={},phRep={};
+function phLoad(id,k){return phBase[id+k]||(phBase[id+k]=new Promise(res=>texLoader.load(PHURL(id,k),t=>{t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=4;if(k==='diff')t.colorSpace=THREE.SRGBColorSpace;res(t);},undefined,()=>res(null))));}
+function phGet(id,k,rep){const key=id+k+rep;return phRep[key]||(phRep[key]=phLoad(id,k).then(t=>{if(!t)return null;const c=t.clone();c.repeat.set(rep,rep);c.needsUpdate=true;return c;}));}
+function realTex(mat,id,rep,ns,onLoad){
+  phGet(id,'diff',rep).then(t=>{if(!t)return;mat.map=t;mat.needsUpdate=true;if(onLoad)onLoad();});
+  phGet(id,'nor_gl',rep).then(t=>{if(!t)return;mat.normalMap=t;mat.normalScale.set(ns,ns);mat.needsUpdate=true;});
+}
 const waterU={uTime:{value:0}},grassU={uTime:{value:0}};
 function waterNormals(){
   const S=256,c=document.createElement('canvas');c.width=c.height=S;const g=c.getContext('2d'),img=g.createImageData(S,S);
@@ -160,6 +173,7 @@ const bladeG=new THREE.PlaneGeometry(0.05,0.32,1,3);bladeG.translate(0,0.16,0);
 const baseMat=new THREE.MeshStandardMaterial({map:mossTex,roughness:0.95,flatShading:true});
 const blockMat=new THREE.MeshStandardMaterial({map:rockTex,roughness:0.9});
 const greyMat=new THREE.MeshStandardMaterial({map:rockTex,color:0x9b968e,roughness:0.92,flatShading:true});
+realTex(baseMat,'rock_pitted_mossy',1,1);realTex(blockMat,'rock_surface',1,1);realTex(greyMat,'rock_boulder_dry',1,1);
 const dodeca=new THREE.DodecahedronGeometry(1,0),icosa=new THREE.IcosahedronGeometry(1,0),dodeca1=new THREE.DodecahedronGeometry(1,1);
 const box3=new THREE.Box3(),_m=new THREE.Matrix4(),_q=new Q(),_s=new V(),_p=new V(),_c=new THREE.Color();
 
@@ -186,8 +200,12 @@ function buildGround(g){
   const pos=geo.attributes.position,cols=new Float32Array(pos.count*3);
   for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i),y=MAP.h(x,z);pos.setY(i,y);MAP.color(x,z,y,_c);cols[i*3]=_c.r;cols[i*3+1]=_c.g;cols[i*3+2]=_c.b;}
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));geo.computeVertexNormals();
-  const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:detailTex,vertexColors:true,roughness:1,envMapIntensity:0.4,flatShading:!!MAP.flat}));
-  m.receiveShadow=true;g.add(m);
+  const mat=new THREE.MeshStandardMaterial({map:detailTex,vertexColors:true,roughness:1,envMapIntensity:0.4,flatShading:!!MAP.flat});
+  const m=new THREE.Mesh(geo,mat);m.receiveShadow=true;g.add(m);
+  const mk=mapKey;
+  realTex(mat,MAP.tex,46,1,()=>{if(mk!==mapKey)return; // photo texture arrived: switch the colours to gentle tints
+    for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);MAP.tint(x,z,pos.getY(i),_c);const v=0.9+hash(x*3.1,z*2.7)*0.15;cols[i*3]=_c.r*v;cols[i*3+1]=_c.g*v;cols[i*3+2]=_c.b*v;}
+    geo.attributes.color.needsUpdate=true;});
 }
 function ribbon(cf,W,y,x0,x1,n,A){
   const pos=[],uv=[],idx=[];
@@ -214,9 +232,10 @@ function addFlowers(g,N,pick){
   g.add(fi);
 }
 function addPebbles(g,N,pick,s0,s1,l0,l1,sat){
-  const pm=new THREE.InstancedMesh(dodeca1,new THREE.MeshStandardMaterial({map:stoneTex,roughness:0.85}),N);
+  const pmat=new THREE.MeshStandardMaterial({map:stoneTex,roughness:0.85});realTex(pmat,'rock_surface',1,0.8);
+  const pm=new THREE.InstancedMesh(dodeca1,pmat,N);
   pm.count=scatter(N,pick,(i,x,z)=>{const k=rnd(s0,s1);_p.set(x,groundH(x,z)+k*0.15,z);_q.setFromEuler(new THREE.Euler(rnd(-0.3,0.3),Math.random()*6.28,rnd(-0.3,0.3)));
-    _s.set(k,k*rnd(0.35,0.6),k*rnd(0.7,1.3));_m.compose(_p,_q,_s);pm.setMatrixAt(i,_m);pm.setColorAt(i,_c.setHSL(rnd(0.06,0.12),sat??0.08,rnd(l0,l1)));});
+    _s.set(k,k*rnd(0.35,0.6),k*rnd(0.7,1.3));_m.compose(_p,_q,_s);pm.setMatrixAt(i,_m);pm.setColorAt(i,_c.setHSL(rnd(0.06,0.12),sat??0.08,Math.min(0.95,rnd(l0,l1)+0.2)));});
   pm.receiveShadow=true;pm.castShadow=true;g.add(pm);
 }
 function addTrees(g,P,L,pick){
@@ -273,7 +292,7 @@ function addSign(g){
 
 // ---- The four maps
 const MAPS={
-  bosc:{name:'El bosc',desc:'Clar de bosc amb un riu',sky:[0x35558c,0xf0b089,0xd4a98a],fog:[0xd4a98a,14,75],sun:[-0.42,0.13,-0.9],mountains:true,
+  bosc:{name:'El bosc',tex:'forest_ground_04',tint(x,z,y,c){const d=Math.abs(z-riverZ(x));if(d<1.9)c.setRGB(0.55,0.5,0.45);else c.setRGB(0.95,1,0.9);},desc:'Clar de bosc amb un riu',sky:[0x35558c,0xf0b089,0xd4a98a],fog:[0xd4a98a,14,75],sun:[-0.42,0.13,-0.9],mountains:true,
     snd:{water:1,sea:0,wind:1,leaves:1,birds:1,gulls:0,crickets:1,frogs:1,owl:1,cuckoo:1,pebbles:0},fauna:{rabbits:true,fireflies:true},birds:0x2a2422,stones:60,
     h(x,z){const r=Math.hypot(x,z);if(r<20)return 0;const t=Math.min(1,(r-20)/18),v=Math.min(1,Math.abs(z-riverZ(x))/5);return t*t*(1.5+1.2*Math.sin(x*0.15)*Math.cos(z*0.12)+0.6*Math.sin(x*0.4+z*0.3))*v*v;},
     wet:(x,z)=>Math.abs(z-riverZ(x))<1.15,water:(x,z)=>Math.abs(z-riverZ(x))-1.2,
@@ -291,7 +310,7 @@ const MAPS={
       if(Math.abs(z-riverZ(x))<1.7||out.some(b=>Math.hypot(b.x-x,b.z-z)<1.6)||Math.hypot(x,z+1.6)<1.6)continue;out.push({x,z,kind:'boulder',flat:Math.random(),size:1});}return out;},
     spawn(i){const a=Math.random()*6.28,r=i<12?rnd(0.8,3):rnd(1.2,15);return [Math.cos(a)*r,Math.sin(a)*r];}
   },
-  pedrera:{name:'La pedrera',desc:'Una pedrera vella plena de pedres',sky:[0x4a6a9a,0xf2c49a,0xd8bfa3],fog:[0xd6bea0,12,65],sun:[-0.3,0.22,-0.9],mountains:true,flat:true,
+  pedrera:{name:'La pedrera',tex:'rocky_gravel',tint(x,z,y,c){if(y<0.1)c.setRGB(1,0.97,0.92);else c.setRGB(0.95,0.9,0.82);},desc:'Una pedrera vella plena de pedres',sky:[0x4a6a9a,0xf2c49a,0xd8bfa3],fog:[0xd6bea0,12,65],sun:[-0.3,0.22,-0.9],mountains:true,flat:true,
     snd:{water:0,sea:0,wind:1.4,leaves:0.25,birds:0.5,gulls:0,crickets:0.7,frogs:0,owl:0.5,cuckoo:0,pebbles:1},fauna:{},birds:0x2a2422,stones:90,
     h(x,z){const r=Math.hypot(x,z)+vn(x,z)*1.2;if(r<15)return 0;const tier=Math.min(5,Math.floor((r-15)/3.2)+1);return tier*2.4+hash(Math.round(x*2),Math.round(z*2))*0.15;},
     wet:()=>false,water:()=>99,fish:null,
@@ -310,7 +329,7 @@ const MAPS={
       out.push(Math.random()<0.5?{x,z,kind:'block',size:rnd(0.8,1.4)}:{x,z,kind:'boulder',flat:Math.random(),size:1.1});}return out;},
     spawn(i){const a=Math.random()*6.28,r=i<14?rnd(0.8,3):rnd(1,13.5);return [Math.cos(a)*r,Math.sin(a)*r];}
   },
-  riu:{name:'La conca del riu',desc:'Un llit de riu amb poca aigua',sky:[0x3d5f95,0xf3b88e,0xcfae90],fog:[0xcfae90,14,75],sun:[-0.42,0.15,-0.9],mountains:true,
+  riu:{name:'La conca del riu',tex:'river_small_rocks',tint(x,z,y,c){const d=Math.abs(z-chan(x)),w=MAPS.riu.water(x,z);if(d<7)w<0.4?c.setRGB(0.62,0.62,0.6):c.setRGB(1,0.98,0.94);else c.setRGB(0.42,0.55,0.3);},desc:'Un llit de riu amb poca aigua',sky:[0x3d5f95,0xf3b88e,0xcfae90],fog:[0xcfae90,14,75],sun:[-0.42,0.15,-0.9],mountains:true,
     snd:{water:1.4,sea:0,wind:0.8,leaves:1,birds:1.2,gulls:0,crickets:1,frogs:1.3,owl:0.6,cuckoo:1,pebbles:0},fauna:{fireflies:true},birds:0x2a2422,stones:110,
     h(x,z){const d=Math.abs(z-chan(x));return d<7?0:Math.min(7,Math.pow(d-7,1.25)*0.45);},
     wet:(x,z)=>STREAMS.some((s,k)=>Math.abs(z-streamZ(k,x))<s[1]/2),
@@ -332,7 +351,7 @@ const MAPS={
       out.push({x,z,kind:'boulder',flat:Math.random(),size:rnd(0.9,1.3)});}return out;},
     spawn(i){if(i<14){const a=Math.random()*6.28,r=rnd(0.8,3);return [Math.cos(a)*r,Math.sin(a)*r];}const x=rnd(-14,14);return [x,chan(x)+rnd(-7,7)];}
   },
-  platja:{name:'La platja de pedres',desc:'Còdols, roques gegants i mar',sky:[0x3a6aa8,0xf6c49c,0xbfc8cc],fog:[0xc2c9cc,24,130],sun:[-0.2,0.1,-1],mountains:false,
+  platja:{name:'La platja de pedres',tex:'large_pebbles',tint(x,z,y,c){const d=z-shoreZ(x);if(d<0)c.setRGB(0.45,0.5,0.5);else if(z>22)c.setRGB(0.85,0.75,0.62);else if(d<1.2)c.setRGB(0.7,0.7,0.7);else c.setRGB(1,1,1);},desc:'Còdols, roques gegants i mar',sky:[0x3a6aa8,0xf6c49c,0xbfc8cc],fog:[0xc2c9cc,24,130],sun:[-0.2,0.1,-1],mountains:false,
     snd:{water:0,sea:1,wind:1.2,leaves:0,birds:0,gulls:1,crickets:0,frogs:0,owl:0,cuckoo:0,pebbles:0.4},fauna:{},birds:0xf2f2ee,stones:100,
     h(x,z){const d=z-shoreZ(x);let y=d<0?d*0.12:Math.min(d*0.045,1.2)+vn(x,z)*0.05;if(z>22)y+=Math.pow(z-22,1.4)*0.6;return y;},
     wet:(x,z)=>z<shoreZ(x)+0.2,water:(x,z)=>z-shoreZ(x),
@@ -378,7 +397,7 @@ function setLabel(a,b){const t=a+'|'+b;if(t===lastLabel)return;lastLabel=t;
 function wrap(g,text,x,y,maxW,lh){let line='';for(const w of text.split(' ')){const tt=line?line+' '+w:w;if(g.measureText(tt).width>maxW){g.fillText(line,x,y);y+=lh;line=w;}else line=tt;}if(line)g.fillText(line,x,y);return y+lh;}
 function panel(W,H,w){const c=document.createElement('canvas');c.width=W;c.height=H;const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
   const m=new THREE.Mesh(new THREE.PlaneGeometry(w,w*H/W),new THREE.MeshBasicMaterial({map:t,transparent:true,fog:false,depthTest:false}));m.renderOrder=11;m.visible=false;scene.add(m);return {c,t,m,W,H};}
-const WP=panel(1024,1040,1.1);
+const WP=panel(1024,1180,1.1);
 const breath=new THREE.Mesh(new THREE.RingGeometry(0.03,0.037,48),new THREE.MeshBasicMaterial({color:0xf2b45c,transparent:true,fog:false,depthTest:false}));
 breath.renderOrder=12;breath.position.set(0,(0.5-75/WP.H)*1.1*WP.H/WP.W,0.001);WP.m.add(breath);
 function drawWelcome(){
@@ -391,13 +410,15 @@ function drawWelcome(){
   g.textAlign='left';g.fillStyle='#f2b45c';g.font='600 32px Outfit, sans-serif';g.fillText('Com funciona',90,y+22);
   g.fillStyle='#eef0e6';g.font='400 28px Outfit, sans-serif';
   const items=['Agafa cada pedra amb les dues mans (tanca-les o prem els dos gallets). Apunta amb el raig per atraure-la de lluny.',
-    'No cal ajupir-te: aguanta la pedra a sobre d’on la vols i deixa-la anar, i caurà dreta. Clica el joystick esquerre per ajupir-te.',
-    'Posa-la a terra, sobre roques o sobre altres pedres dretes. El comandament vibra quan trobes el punt d’equilibri.',
-    'Gira les mans per girar la pedra i canviar cap on pesa.',
-    'Joystick esquerre: caminar · Joystick dret: girar (als costats) i teletransport (endavant).',
-    'B o Y, o el rètol «Mapes»: canviar de mapa i tornar a l’inici · A o X: reiniciar les pedres.'];
+    'Mou i inclina les mans: la pedra gira i s\u2019inclina com tu vulguis.',
+    'Baixa la punta fins a tocar una roca o una pedra dreta: apareixerà un nivell. Inclina la pedra fins que el punt taronja entri al cercle verd.',
+    'Aguanta-la quieta dins del cercle i s\u2019assentarà sola: equilibri perfecte! També la pots deixar anar quan vulguis.',
+    'Si la deixes anar des de dalt, cau recta. A terra queda clavada.',
+    'Joystick esquerre: caminar (clica\u2019l per ajupir-te) · Joystick dret: girar i teletransport.',
+    'B o Y, o el rètol «Mapes»: canviar de mapa i tornar a l\u2019inici · A o X: reiniciar.'];
   y+=70;for(const it of items){g.fillStyle='#f2b45c';g.fillText('•',90,y);g.fillStyle='#eef0e6';y=wrap(g,it,124,y,810,36)+6;}
-  g.textAlign='center';g.fillStyle='#f2b45c';g.font='600 34px Outfit, sans-serif';g.fillText('Prem el gallet per començar',W/2,H-50);
+  g.textAlign='center';g.fillStyle='#f2b45c';g.font='600 34px Outfit, sans-serif';g.fillText('Prem el gallet per començar',W/2,H-92);
+  g.fillStyle='rgba(238,240,230,.55)';g.font='400 24px Outfit, sans-serif';g.fillText('Powered by FugaTech',W/2,H-36);
   WP.t.needsUpdate=true;
 }
 const MP=panel(1024,760,1.0);
@@ -462,19 +483,21 @@ function makeStones(){
     if(!spotFree(x,z,0.15)||stones.some(o=>Math.hypot(o.mesh.position.x-x,o.mesh.position.z-z)<0.35))continue;
     const big=Math.random()<0.3,r=rnd(0.07,0.1)*(big?1.25:1),h=rnd(0.1,0.15)*(big?1.15:1),ca=Math.random()*6.28,off=rnd(0.012,0.04);
     const com=new THREE.Vector2(Math.cos(ca)*off,Math.sin(ca)*off);
-    const mesh=new THREE.Mesh(stoneGeo(com.x/r,com.y/r),new THREE.MeshStandardMaterial({map:stoneTex,color:tones[i%tones.length],roughness:0.75,flatShading:true}));
+    const smat=new THREE.MeshStandardMaterial({map:stoneTex,color:new THREE.Color(tones[i%tones.length]).lerp(new THREE.Color(0xffffff),0.45),roughness:0.75,flatShading:true});realTex(smat,'rock_surface',1,0.9);
+    const mesh=new THREE.Mesh(stoneGeo(com.x/r,com.y/r),smat);
     mesh.scale.set(r,h,r);mesh.castShadow=true;mesh.receiveShadow=true;
     mesh.position.set(x,groundH(x,z)+r*0.8,z);mesh.quaternion.copy(lyingQuat(Math.random()*6.28));
     scene.add(mesh);mesh.updateMatrixWorld();box3.setFromObject(mesh);
-    stones.push({topY:box3.max.y,isStone:true,mesh,r,h,tip:h*1.25,com,state:'lying',below:null,yaw:0,basePos:new V(),baseQuat:new Q(),pivot:new V(),axis:new V(1,0,0),theta:0,omega:0,wob:0,wobT:0,vel:new V(),q0:new Q(),q1:new Q(),ft:0,drop:null});
+    stones.push({topY:box3.max.y,isStone:true,mesh,r,h,tip:h*1.25,com,state:'lying',below:null,yaw:0,basePos:new V(),baseQuat:new Q(),pivot:new V(),axis:new V(1,0,0),theta:0,omega:0,wob:0,wobT:0,vel:new V(),q0:new Q(),q1:new Q(),ft:0,drop:null,topPt:new V(),settle:0,lp:null,lq:null,qOff:null});
     i++;
   }
 }
 
-// Balance: a stone can stand on the ground, on any rock, on a lying stone or on top of a standing stone.
-// You can let it go from above: it drops straight down onto whatever is under it.
-const tmp=new V(),tmp2=new V(),rq=new Q();
-function comWorld(st,pos,yaw,out){const c=Math.cos(yaw),s=Math.sin(yaw);return out.set(pos.x+st.com.x*c+st.com.y*s,0,pos.z-st.com.x*s+st.com.y*c);}
+// Balance: a stone stands on its lower tip. It can rest on the ground, on any rock, on a lying stone or on a standing stone.
+// The stone can be tilted freely: it stays up when its centre of mass sits right above the point it rests on.
+const tmp=new V(),tmp2=new V(),tmp3=new V(),rq=new Q();
+const comW=(st,pos,q,out)=>out.set(st.com.x,0,st.com.y).applyQuaternion(q).add(pos);
+const tipW=(st,sign,out,pos,q)=>out.set(0,sign*st.tip,0).applyQuaternion(q||st.mesh.quaternion).add(pos||st.mesh.position);
 const hasOnTop=x=>stones.some(o=>o.below===x&&(o.state==='standing'||o.state==='dropping'));
 const lyingTol=s=>THREE.MathUtils.clamp(0.01+(s.r-0.07)*0.4,0.01,0.026);
 const topTol=s=>THREE.MathUtils.clamp(0.008+(s.r-0.07)*0.3,0.008,0.02);
@@ -484,19 +507,19 @@ function supports(){
   for(const s of stones){
     if(hasOnTop(s))continue;
     if(s.state==='lying')list.push({pt:new V(s.mesh.position.x,s.topY,s.mesh.position.z),ref:s,tol:lyingTol(s)});
-    else if(s.state==='standing')list.push({pt:s.basePos.clone().add(new V(0,s.tip,0)),ref:s,tol:topTol(s)});
+    else if(s.state==='standing')list.push({pt:s.topPt.clone(),ref:s,tol:topTol(s)});
   }
   return list;
 }
-function findSupport(st,pos){
-  const bottom=pos.y-st.tip;let b=null;
+function findSupport(st,pos,q){
+  const b=tipW(st,-1,tmp3,pos,q),reach=Math.max(0.045,st.r*0.6);let best=null;
   for(const s of supports()){
     if(s.ref===st)continue;
-    if(Math.hypot(pos.x-s.pt.x,pos.z-s.pt.z)<st.r*0.9&&bottom>s.pt.y-0.05&&bottom<s.pt.y+1.2&&(!b||s.pt.y>b.pt.y))b=s;
+    if(Math.hypot(b.x-s.pt.x,b.z-s.pt.z)<reach&&b.y>s.pt.y-0.05&&b.y<s.pt.y+1.2&&(!best||s.pt.y>best.pt.y))best=s;
   }
-  if(b)return b;
-  const gy=groundH(pos.x,pos.z);
-  if(bottom<gy+1.5&&bottom>gy-0.15)return {pt:new V(pos.x,gy,pos.z),ref:GROUND,ground:true,wet:isWet(pos.x,pos.z),tol:1};
+  if(best)return best;
+  const gy=groundH(b.x,b.z);
+  if(b.y<gy+1.5&&b.y>gy-0.15)return {pt:new V(b.x,gy,b.z),ref:GROUND,ground:true,wet:isWet(b.x,b.z),tol:1};
   return null;
 }
 function collapseAbove(st){
@@ -514,26 +537,33 @@ function startTopple(st,pivot,dir){
 }
 function standUp(st,sup,err,dir){
   st.state='standing';st.below=sup.ref;st.drop=null;
-  st.basePos.copy(st.mesh.position);st.baseQuat.copy(st.mesh.quaternion);st.pivot.copy(sup.pt);
+  st.basePos.copy(st.mesh.position);st.baseQuat.copy(st.mesh.quaternion);
+  st.pivot.copy(sup.ground?tipW(st,-1,tmp3):sup.pt);st.topPt=tipW(st,1,new V());
   st.axis.crossVectors(UP,dir).normalize();st.wob=sup.ground?0.012:0.01+0.05*(err/sup.tol);st.wobT=0;
 }
-function release(st){
-  const pos=st.mesh.position,sup=findSupport(st,pos);
-  if(!sup||sup.wet){startFall(st,new V());return;}
-  const target=sup.ground?sup.pt.y+st.tip*0.78:sup.pt.y+st.tip*0.92;
-  const cw=comWorld(st,pos,st.yaw,tmp2),dx=cw.x-sup.pt.x,dz=cw.z-sup.pt.z,err=sup.ground?0:Math.hypot(dx,dz);
-  const dir=err>1e-4?new V(dx,0,dz).normalize():new V(1,0,0);
-  st.state='dropping';st.below=sup.ref;st.vel.set(0,0,0);st.drop={sup,target,err,dir};
-  if(pos.y<=target+0.002)land(st);
-}
-function land(st){
-  const {sup,target,err,dir}=st.drop;st.mesh.position.y=target;
+function judge(st,sup){
   const r=sup.ref;
   if(r.isStone&&r.state!=='standing'&&r.state!=='lying'){startFall(st,new V());return;}
-  if(sup.ground){standUp(st,sup,0,dir);earth();buzzAll(0.6,80);return;}
+  if(sup.ground){
+    const up=tmp.set(0,1,0).applyQuaternion(st.mesh.quaternion);
+    if(up.y<Math.cos(0.7)){const d=new V(up.x,0,up.z).normalize();clack(0.3);startTopple(st,tipW(st,-1,new V()),d);return;}
+    standUp(st,sup,0,new V(1,0,0));earth();buzzAll(0.6,80);return;
+  }
+  const cw=comW(st,st.mesh.position,st.mesh.quaternion,tmp2),dx=cw.x-sup.pt.x,dz=cw.z-sup.pt.z,err=Math.hypot(dx,dz);
+  const dir=err>1e-4?new V(dx,0,dz).normalize():new V(1,0,0);
   if(err<sup.tol){standUp(st,sup,err,dir);clack(0.3);settle();buzzAll(1,120);}
   else{clack(0.4);startTopple(st,sup.pt,dir);}
 }
+function release(st){
+  if(st.lp){st.mesh.position.copy(st.lp);st.mesh.quaternion.copy(st.lq);}
+  const sup=findSupport(st,st.mesh.position,st.mesh.quaternion);
+  if(!sup||sup.wet){startFall(st,new V());return;}
+  const b=tipW(st,-1,tmp3),embed=sup.ground?st.tip*0.22:st.tip*0.04;
+  const target=st.mesh.position.y+(sup.pt.y-b.y)-embed;
+  st.state='dropping';st.below=sup.ref;st.vel.set(0,0,0);st.drop={sup,target};
+  if(st.mesh.position.y<=target+0.003)land(st);
+}
+function land(st){st.mesh.position.y=st.drop.target;const sup=st.drop.sup;st.drop=null;judge(st,sup);}
 
 // ---- Sound: soft beds in a reverb space, birdsong, gulls, waves
 let actx=null,master=null,rev=null,beds={},padOsc=[],whiteBuf=null;
@@ -715,19 +745,38 @@ function buildMap(key){
   try{localStorage.setItem('pedres-mapa',mapKey);}catch(e){}
 }
 
-// ---- Input: controllers or tracked hands. A stone is lifted with both hands together.
+// ---- Input: controllers (shown as human hands) or tracked hands (realistic hand meshes). A stone is lifted with both hands.
 const raycaster=new THREE.Raycaster(),inputs=[];
-const jointMat=new THREE.MeshStandardMaterial({color:0xe9d8c6,roughness:0.6,transparent:true,opacity:0.9});
-const jointGeo=new THREE.SphereGeometry(1,10,8);
-let held=null,bothWas=false,magnet=false,tpActive=false;
+const handFactory=new XRHandModelFactory();
+const skin=new THREE.MeshStandardMaterial({color:0xd7a17c,roughness:0.55,metalness:0});
+function makeHand(left){ // a hand closed around the controller handle: palm outside, fingers wrap underneath
+  const root=new THREE.Group(),fingers=[];
+  const seg=(len,rad)=>{const g=new THREE.CapsuleGeometry(rad,len,4,10);g.translate(0,-len/2,0);return new THREE.Mesh(g,skin);};
+  const palm=new THREE.Mesh(new THREE.CapsuleGeometry(0.03,0.04,6,12),skin);palm.scale.set(0.42,1,1.25);palm.rotation.x=Math.PI/2;palm.position.set(0.032,0.008,0.002);root.add(palm);
+  const wrist=new THREE.Mesh(new THREE.CapsuleGeometry(0.024,0.05,4,12),skin);wrist.position.set(0.036,0.04,0.06);wrist.rotation.x=0.9;root.add(wrist);
+  const zs=[-0.03,-0.01,0.01,0.028],ls=[[0.042,0.026,0.02],[0.046,0.028,0.022],[0.043,0.026,0.02],[0.034,0.021,0.017]],rs=[0.0085,0.009,0.0085,0.0075];
+  zs.forEach((z,i)=>{let parent=new THREE.Group();parent.position.set(0.03,-0.02,z);root.add(parent);const chain=[parent];
+    ls[i].forEach((L,k)=>{parent.add(seg(L,rs[i]));if(k<2){const n=new THREE.Group();n.position.y=-L-rs[i]*0.5;parent.add(n);parent=n;chain.push(n);}});
+    fingers.push(chain);});
+  const tb=new THREE.Group();tb.position.set(0.02,0.03,-0.03);tb.rotation.set(-1.25,0,0.35);root.add(tb);
+  let p=tb;const thumb=[tb];[0.036,0.028,0.022].forEach((L,k)=>{p.add(seg(L,0.0095));if(k<2){const n=new THREE.Group();n.position.y=-L-0.005;p.add(n);p=n;thumb.push(n);}});
+  root.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+  if(left)root.scale.x=-1;
+  return {root,fingers,thumb,curl:0.3};
+}
+function poseHand(h,c){h.curl+=(c-h.curl)*0.3;const k=h.curl;
+  h.fingers.forEach((ch,i)=>ch.forEach((g,j)=>{g.rotation.z=-k*[1.0,1.3,1.0][j]-0.15;}));
+  h.thumb.forEach((g,j)=>{if(j>0)g.rotation.z=-k*0.45;});}
+let held=null,bothWas=false,magnet=false,tpActive=false,perfect=0;
 for(let i=0;i<2;i++){
   const c=renderer.xr.getController(i),grip=renderer.xr.getControllerGrip(i),hand=renderer.xr.getHand(i);
-  const puck=new THREE.Mesh(new THREE.SphereGeometry(0.03,16,12),new THREE.MeshStandardMaterial({color:0xf2b45c,roughness:0.5}));
-  puck.scale.set(1,0.7,1.3);grip.add(puck);
-  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(),new V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffe6b0,transparent:true,opacity:0.5}));
+  const vh=makeHand(i===0);vh.root.visible=false;grip.add(vh.root);
+  try{hand.add(handFactory.createHandModel(hand,'mesh'));}catch(e){}
+  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(),new V(0,0,-1)]),new THREE.LineBasicMaterial({color:0xffe6b0,transparent:true,opacity:0.45}));
   line.scale.z=6;c.add(line);
-  const inp={c,grip,hand,puck,line,gp:null,handed:'',isHand:false,sel:false,sq:false,closed:false,down:false,pos:new V(),aDown:false,bDown:false,sDown:false,lastBuzz:0};
-  c.addEventListener('connected',e=>{inp.gp=e.data.gamepad||null;inp.handed=e.data.handedness;inp.isHand=!!e.data.hand;});
+  const inp={c,grip,hand,vh,line,gp:null,handed:'',isHand:false,sel:false,sq:false,closed:false,down:false,pos:new V(),q:new Q(),aDown:false,bDown:false,sDown:false,lastBuzz:0};
+  c.addEventListener('connected',e=>{inp.gp=e.data.gamepad||null;inp.handed=e.data.handedness;inp.isHand=!!e.data.hand;
+    vh.root.scale.x=inp.handed==='left'?-1:1;});
   c.addEventListener('disconnected',()=>{inp.gp=null;inp.isHand=false;inp.sel=inp.sq=false;});
   c.addEventListener('selectstart',()=>{if(welcome){closeWelcome();return;}if(uiClick(inp))return;inp.sel=true;});
   c.addEventListener('selectend',()=>{inp.sel=false;});
@@ -755,32 +804,52 @@ function uiClick(inp){
 const jp=new V(),jw=new V();
 const jointPos=(hand,name,out)=>{const j=hand.joints[name];return j&&j.visible?j.getWorldPosition(out):null;};
 function updateInputs(){
+  const xr=renderer.xr.isPresenting;
   for(const inp of inputs){
     let handOk=false;
-    if(inp.isHand){
-      for(const k in inp.hand.joints){const j=inp.hand.joints[k];
-        if(!j.userData.m){const m=new THREE.Mesh(jointGeo,jointMat);j.add(m);j.userData.m=m;}
-        j.userData.m.scale.setScalar(j.jointRadius||0.008);}
-      if(jointPos(inp.hand,'middle-finger-metacarpal',inp.pos)&&jointPos(inp.hand,'wrist',jw)){
-        handOk=true;let sum=0,n=0;
-        for(const f of ['index-finger-tip','middle-finger-tip','ring-finger-tip'])if(jointPos(inp.hand,f,jp)){sum+=jp.distanceTo(jw);n++;}
-        const avg=n?sum/n:1;
-        if(inp.closed&&avg>0.13)inp.closed=false;else if(!inp.closed&&avg<0.1)inp.closed=true;
-      }
+    if(inp.isHand&&jointPos(inp.hand,'middle-finger-metacarpal',inp.pos)&&jointPos(inp.hand,'wrist',jw)){
+      handOk=true;let sum=0,n=0;
+      for(const f of ['index-finger-tip','middle-finger-tip','ring-finger-tip'])if(jointPos(inp.hand,f,jp)){sum+=jp.distanceTo(jw);n++;}
+      const avg=n?sum/n:1;
+      if(inp.closed&&avg>0.13)inp.closed=false;else if(!inp.closed&&avg<0.1)inp.closed=true;
+      inp.hand.joints['wrist'].getWorldQuaternion(inp.q);
     }
-    if(!handOk){inp.grip.getWorldPosition(inp.pos);inp.closed=false;}
-    inp.puck.visible=!inp.isHand;
+    if(!handOk){inp.grip.getWorldPosition(inp.pos);inp.grip.getWorldQuaternion(inp.q);inp.closed=false;}
+    inp.vh.root.visible=xr&&!inp.isHand&&!!inp.gp;
+    if(inp.vh.root.visible){const bs=inp.gp.buttons;poseHand(inp.vh,inp.sel||inp.sq?1:0.25+0.45*(bs[0]?.value||0)+0.3*(bs[1]?.value||0));}
     inp.line.visible=!held&&!tpActive;
     inp.down=inp.sel||inp.sq||inp.closed;
   }
 }
 
-// Two-handed holding
+// Spirit level shown when the stone's tip touches what is under it, and a burst of light for a perfect balance
+const LVR=0.065,LVS=LVR*0.9/FEEL;
+const level=new THREE.Group();level.visible=false;scene.add(level);
+const lvm=(o,col,op)=>new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:op,side:THREE.DoubleSide,depthTest:false,depthWrite:false});
+const lvDisc=new THREE.Mesh(new THREE.CircleGeometry(LVR,48),lvm(0,0x14201a,0.6));
+const lvRim=new THREE.Mesh(new THREE.RingGeometry(LVR-0.003,LVR,48),lvm(0,0xeef0e6,0.7));
+const lvTarget=new THREE.Mesh(new THREE.RingGeometry(0.8,1,40),lvm(0,0x8fd18a,0.95));
+const lvDot=new THREE.Mesh(new THREE.CircleGeometry(0.008,20),lvm(0,0xf2b45c,1));
+[lvDisc,lvRim,lvTarget,lvDot].forEach((m,i)=>{m.rotation.x=-Math.PI/2;m.position.y=i*0.001;m.renderOrder=20+i;level.add(m);});
+let lvProg=null;const lvProgMat=lvm(0,0xf2b45c,0.95);
+function setProgress(p){if(lvProg){level.remove(lvProg);lvProg.geometry.dispose();lvProg=null;}if(p<=0.02)return;
+  lvProg=new THREE.Mesh(new THREE.RingGeometry(LVR+0.004,LVR+0.012,48,1,Math.PI/2,-Math.min(1,p)*Math.PI*2),lvProgMat);lvProg.rotation.x=-Math.PI/2;lvProg.position.y=0.005;lvProg.renderOrder=25;level.add(lvProg);}
+const SPN=40,spPos=new Float32Array(SPN*3),spVel=[],spGeo=new THREE.BufferGeometry();spGeo.setAttribute('position',new THREE.BufferAttribute(spPos,3));
+const spark=new THREE.Points(spGeo,new THREE.PointsMaterial({color:0xffe2a0,size:0.025,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false,fog:false}));
+spark.frustumCulled=false;scene.add(spark);let spT=0;
+function sparkle(p){spT=1.4;for(let i=0;i<SPN;i++){const a=i/SPN*6.28;spPos.set([p.x,p.y,p.z],i*3);spVel[i]=new V(Math.cos(a)*rnd(0.2,0.5),rnd(0.2,0.7),Math.sin(a)*rnd(0.2,0.5));}spGeo.attributes.position.needsUpdate=true;}
+function updateSpark(dt){if(spT<=0)return;spT-=dt;spark.material.opacity=Math.max(0,spT/1.4);
+  for(let i=0;i<SPN;i++){spPos[i*3]+=spVel[i].x*dt;spPos[i*3+1]+=spVel[i].y*dt;spPos[i*3+2]+=spVel[i].z*dt;spVel[i].y-=0.3*dt;}spGeo.attributes.position.needsUpdate=true;}
+const perfectSound=()=>{tone(784,782,0.018,0.9,'sine',0,0,0.6,0.06);tone(988,985,0.014,0.9,'sine',0.12,0,0.6,0.06);tone(1175,1172,0.01,1.1,'sine',0.24,0,0.7,0.06);};
+
+// Two-handed holding: the stone follows the position and the rotation of both hands
 function handYaw(){
   let L=inputs[0].pos,R=inputs[1].pos;
   if(inputs[0].handed==='right'||inputs[1].handed==='left'){L=inputs[1].pos;R=inputs[0].pos;}
   return Math.atan2(-(R.z-L.z),R.x-L.x);
 }
+const qAvg=new Q(),qB=new Q();
+function handsQuat(out){out.copy(inputs[0].q);qB.copy(inputs[1].q);if(out.dot(qB)<0){qB.x*=-1;qB.y*=-1;qB.z*=-1;qB.w*=-1;}return out.slerp(qB,0.5);}
 function tryGrab(){
   const a=inputs[0].pos,b=inputs[1].pos,mid=tmp.copy(a).add(b).multiplyScalar(0.5);
   let bst=null,bd=1e9;
@@ -798,29 +867,58 @@ function tryGrab(){
     }
   }
   if(!bst)return;
-  collapseAbove(bst);bst.state='held';bst.below=null;bst.drop=null;held=bst;
+  collapseAbove(bst);bst.state='held';bst.below=null;bst.drop=null;bst.settle=0;held=bst;
+  bst.qOff=handsQuat(qAvg).clone().invert().multiply(new Q().setFromEuler(new THREE.Euler(0,handYaw(),0)));
+  bst.lp=bst.mesh.position.clone();bst.lq=bst.mesh.quaternion.clone();
   clack(0.2);buzzAll(0.4,40);
 }
-function updateHold(dt,now){
+function lockPerfect(st,sup){
+  st.mesh.position.copy(st.lp);st.mesh.quaternion.copy(st.lq);
+  const cw=comW(st,st.lp,st.lq,tmp2),dx=cw.x-sup.pt.x,dz=cw.z-sup.pt.z,err=Math.hypot(dx,dz);
+  standUp(st,sup,err,err>1e-4?new V(dx,0,dz).normalize():new V(1,0,0));st.wob=0.006;
+  held=null;magnet=false;bothWas=true;level.visible=false;setProgress(0);marker.visible=false;perfect++;
+  sparkle(st.topPt);perfectSound();clack(0.2);buzzAll(1,60);setTimeout(()=>buzzAll(1,60),140);setTimeout(()=>buzzAll(0.6,200),300);
+}
+function updateHold(dt,now,t){
   const both=inputs[0].down&&inputs[1].down;
-  if(!held){if(both&&!bothWas&&!welcome&&!MP.m.visible)tryGrab();bothWas=both;marker.visible=false;return;}
+  if(!held){if(both&&!bothWas&&!welcome&&!MP.m.visible)tryGrab();bothWas=both;marker.visible=false;level.visible=false;return;}
   bothWas=both;
-  if(!both){const st=held;held=null;magnet=false;release(st);marker.visible=false;return;}
+  const st=held;
+  if(!both){held=null;magnet=false;level.visible=false;setProgress(0);marker.visible=false;release(st);return;}
   const mid=tmp.copy(inputs[0].pos).add(inputs[1].pos).multiplyScalar(0.5);
-  if(magnet){held.mesh.position.lerp(mid,1-Math.exp(-dt*7));if(held.mesh.position.distanceTo(mid)<0.03)magnet=false;}
-  else held.mesh.position.copy(mid);
-  held.yaw=handYaw();held.mesh.quaternion.setFromEuler(new THREE.Euler(0,held.yaw,0));
-  const sup=findSupport(held,held.mesh.position);
-  if(!sup){marker.visible=false;return;}
+  if(magnet){st.lp.lerp(mid,1-Math.exp(-dt*7));if(st.lp.distanceTo(mid)<0.03)magnet=false;}else st.lp.copy(mid);
+  st.lq.copy(handsQuat(qAvg)).multiply(st.qOff);
+  st.mesh.position.copy(st.lp);st.mesh.quaternion.copy(st.lq);
+  const sup=findSupport(st,st.lp,st.lq);
+  if(!sup){marker.visible=false;level.visible=false;st.settle=0;setProgress(0);return;}
   marker.position.copy(sup.pt);marker.position.y+=0.004;marker.visible=true;
-  if(sup.ground){marker.material.color.setHex(sup.wet?0x6fa8c8:0x8fd18a);return;}
+  if(sup.ground){marker.material.color.setHex(sup.wet?0x6fa8c8:0x8fd18a);level.visible=false;st.settle=0;setProgress(0);return;}
   marker.material.color.setHex(tolColor(sup.tol));
-  const cw=comWorld(held,held.mesh.position,held.yaw,tmp2),err=Math.hypot(cw.x-sup.pt.x,cw.z-sup.pt.z);
+  const b=tipW(st,-1,tmp3,st.lp,st.lq);
+  const contact=b.y-sup.pt.y<0.03;
+  const cw=comW(st,st.lp,st.lq,tmp2),dx=cw.x-sup.pt.x,dz=cw.z-sup.pt.z,err=Math.hypot(dx,dz),inside=err<sup.tol;
+  if(contact){
+    if(b.y<sup.pt.y+0.002){st.lp.y+=sup.pt.y+0.002-b.y;}
+    // the stone leans toward its heavy side so you can feel which way it wants to fall
+    const lean=Math.min(err/sup.tol,2.5)*0.03*(0.85+0.15*Math.sin(t*7));
+    st.mesh.quaternion.copy(st.lq);st.mesh.position.copy(st.lp);
+    if(err>1e-4&&!inside){const ax=tmp.set(dz,0,-dx).normalize();rq.setFromAxisAngle(ax,lean);
+      st.mesh.position.sub(sup.pt).applyQuaternion(rq).add(sup.pt);st.mesh.quaternion.premultiply(rq);}
+    const top=tipW(st,1,new V(),st.lp,st.lq);
+    level.visible=true;level.position.set(sup.pt.x,Math.max(top.y,sup.pt.y+0.15)+0.08,sup.pt.z);
+    const k=Math.min(1,(LVR*0.92)/Math.max(1e-6,err*LVS));lvDot.position.set(dx*LVS*k,0.004,dz*LVS*k);
+    lvTarget.scale.setScalar(Math.max(0.004,sup.tol*LVS));
+    lvDot.material.color.setHex(inside?0x8fd18a:err<sup.tol*2?0xf2b45c:0xe0644f);
+    st.settle=inside?st.settle+dt/1.6:Math.max(0,st.settle-dt*1.5);setProgress(st.settle);
+    if(st.settle>=1){lockPerfect(st,sup);return;}
+  }else{level.visible=false;st.settle=0;setProgress(0);}
+  // vibration: closer = faster; touching and centred = a slow heartbeat that grows as it settles
   const close=Math.max(0,1-err/FEEL);if(close<=0)return;
-  const inside=err<sup.tol,interval=inside?55:320-250*close;
+  let interval=inside?(contact?520-260*st.settle:55):320-250*close;
   if(now-inputs[0].lastBuzz>interval){
-    inputs[0].lastBuzz=now;buzzAll(inside?1:0.12+0.5*close,inside?60:22);
-    tone(inside?880:420+380*close,inside?876:418+380*close,inside?0.018:0.009,inside?0.12:0.08,'sine',0,0,0.35);
+    inputs[0].lastBuzz=now;
+    if(inside&&contact){buzzAll(0.35+0.5*st.settle,40);setTimeout(()=>buzzAll(0.25+0.4*st.settle,40),120);tone(220+220*st.settle,218+220*st.settle,0.012,0.18,'sine',0,0,0.4);}
+    else{buzzAll(inside?1:0.12+0.5*close,inside?60:22);tone(inside?880:420+380*close,inside?876:418+380*close,inside?0.018:0.009,inside?0.12:0.08,'sine',0,0,0.35);}
   }
 }
 
@@ -898,7 +996,7 @@ const demo={on:true,phase:'wait',t:0.5,st:null,from:new V(),to:new V(),spot:null
 orbit.autoRotate=true;orbit.autoRotateSpeed=0.7;
 function stackTop(spot){
   let top={pt:spot.pt,ref:spot},guard=0;
-  while(guard++<20){const o=stones.find(s=>s.below===top.ref&&s.state==='standing');if(!o)break;top={pt:o.basePos.clone().add(new V(0,o.tip,0)),ref:o};}
+  while(guard++<20){const o=stones.find(s=>s.below===top.ref&&s.state==='standing');if(!o)break;top={pt:o.topPt.clone(),ref:o};}
   return top;
 }
 function updateDemo(dt){
@@ -920,9 +1018,9 @@ function updateDemo(dt){
     let st=null,bd=1e9;
     for(const s of stones){if(s.state!=='lying'||hasOnTop(s))continue;const d=Math.hypot(s.mesh.position.x-demo.spot.pt.x,s.mesh.position.z-demo.spot.pt.z);if(d<bd&&d<7){bd=d;st=s;}}
     if(!st){demo.t=2;return;}
-    st.state='held';st.yaw=Math.random()*6.28;demo.st=st;demo.from.copy(st.mesh.position);
+    st.state='held';st.lp=null;st.yaw=Math.random()*6.28;demo.st=st;demo.from.copy(st.mesh.position);
     const c=Math.cos(st.yaw),sn=Math.sin(st.yaw);
-    demo.to.set(top.pt.x-(st.com.x*c+st.com.y*sn),top.pt.y+st.tip*0.92,top.pt.z-(-st.com.x*sn+st.com.y*c));
+    demo.to.set(top.pt.x-(st.com.x*c+st.com.y*sn),top.pt.y+st.tip*0.97,top.pt.z-(-st.com.x*sn+st.com.y*c));
     demo.q0.copy(st.mesh.quaternion);demo.q1.setFromEuler(new THREE.Euler(0,st.yaw,0));
     demo.phase='carry';demo.t=2.6;return;
   }
@@ -978,7 +1076,8 @@ renderer.setAnimationLoop(()=>{
   updateFauna(dt,t);
   ambience(t,dt);
   updatePanels(t,dt);
-  if(xr)updateHold(dt,now);
+  if(xr)updateHold(dt,now,t);
+  updateSpark(dt);
   for(const inp of inputs){
     const bs=inp.gp?.buttons||[],a=!inp.isHand&&!!bs[4]?.pressed,b=!inp.isHand&&!!bs[5]?.pressed;
     if(a&&!inp.aDown&&xr)reset();
@@ -994,7 +1093,7 @@ renderer.setAnimationLoop(()=>{
       rq.setFromAxisAngle(st.axis,w);
       p.copy(st.basePos).sub(st.pivot).applyQuaternion(rq).add(st.pivot);
       st.mesh.quaternion.copy(rq).multiply(st.baseQuat);
-      total++;tower=Math.max(tower,st.basePos.y+st.tip-groundH(st.basePos.x,st.basePos.z));
+      total++;tower=Math.max(tower,st.topPt.y-groundH(st.topPt.x,st.topPt.z));
     }else if(st.state==='dropping'){
       st.vel.y-=9.8*dt;p.y+=st.vel.y*dt;if(p.y<=st.drop.target)land(st);
     }else if(st.state==='toppling'){
@@ -1014,7 +1113,7 @@ renderer.setAnimationLoop(()=>{
   if(xr){
     if(total>best){best=total;try{localStorage.setItem('pedres-dretes-best',String(best));}catch(e){}}
     if(tower>bestTower){bestTower=tower;try{localStorage.setItem('pedres-torre-best',String(bestTower));}catch(e){}}
-    setLabel('Pedres dretes: '+total+' · Rècord: '+best,'Torre: '+Math.round(tower*100)+' cm · Rècord: '+Math.round(bestTower*100)+' cm');
+    setLabel('Pedres dretes: '+total+' · Perfectes: '+perfect,'Torre: '+Math.round(tower*100)+' cm · Rècord: '+Math.round(bestTower*100)+' cm · Màx: '+best);
     cam.getWorldDirection(ld);ld.y=0;if(ld.lengthSq()>1e-6)ld.normalize();
     lt.copy(headPos).addScaledVector(ld,1.6);lt.y=headPos.y+0.55;
     label.position.lerp(lt,1-Math.exp(-dt*1.5));label.lookAt(headPos);
