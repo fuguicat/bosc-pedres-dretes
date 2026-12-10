@@ -50,7 +50,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
     <button data-map="platja">La platja de pedres</button>
   </div>
   <ul>
-    <li>Agafa la pedra amb les dues mans i mou-la i inclina-la com vulguis</li>
+    <li>Toca la pedra amb les dues mans per agafar-la (el comandament vibra) i mou-la i inclina-la com vulguis</li>
     <li>Toca amb la punta una roca o una pedra dreta: apareix un nivell. Porta el punt taronja al cercle verd i aguanta: equilibri perfecte</li>
     <li>Joystick esquerre: caminar (clica per ajupir-te) · Joystick dret: girar i teletransport</li>
     <li>B o Y, o el rètol «Mapes»: mapes i tornar a l'inici · A o X: reiniciar</li>
@@ -78,9 +78,8 @@ const rnd=(a,b)=>a+Math.random()*(b-a);
 const hash=(x,z)=>{const s=Math.sin(x*12.9898+z*78.233)*43758.5453;return s-Math.floor(s);};
 const vn=(x,z)=>0.5*Math.sin(x*0.35+Math.sin(z*0.2))*Math.cos(z*0.31)+0.3*Math.sin(x*0.9+z*0.7);
 const riverZ=x=>-7+2.6*Math.sin(x*0.22)+0.8*Math.sin(x*0.61+1);
-const chan=x=>-4+3*Math.sin(x*0.09);
-const STREAMS=[[-3.2,1.0,0],[0.3,1.6,2],[3.6,0.8,4]];
-const streamZ=(k,x)=>chan(x)+STREAMS[k][0]+0.9*Math.sin(x*0.3+STREAMS[k][2]);
+const chan=x=>-2.2+0.6*Math.sin(x*0.25)+0.3*Math.sin(x*0.7+1); // the little stream winds through a 2.6 m stony bed
+const SLOPE=0.035; // the stream runs downhill towards -x
 const shoreZ=x=>-8+1.5*Math.sin(x*0.12)+0.6*Math.sin(x*0.37);
 
 const canvas=document.getElementById('c');
@@ -195,23 +194,28 @@ const bases=[],obstacles=[];
 let MAP=null,mapKey='bosc',sign=null,foam=null;
 const groundH=(x,z)=>MAP.h(x,z);
 const isWet=(x,z)=>MAP.wet(x,z);
-function buildGround(g){
-  const geo=new THREE.PlaneGeometry(140,140,160,160);geo.rotateX(-Math.PI/2);
+const FINE=40;
+function groundMesh(g,size,seg,rep,inner){
+  const geo=new THREE.PlaneGeometry(size,size,seg,seg);geo.rotateX(-Math.PI/2);
   const pos=geo.attributes.position,cols=new Float32Array(pos.count*3);
-  for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i),y=MAP.h(x,z);pos.setY(i,y);MAP.color(x,z,y,_c);cols[i*3]=_c.r;cols[i*3+1]=_c.g;cols[i*3+2]=_c.b;}
+  for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);let y=MAP.h(x,z);
+    if(!inner&&Math.max(Math.abs(x),Math.abs(z))<FINE/2-0.5)y-=0.5;
+    pos.setY(i,y);MAP.color(x,z,y,_c);cols[i*3]=_c.r;cols[i*3+1]=_c.g;cols[i*3+2]=_c.b;}
   geo.setAttribute('color',new THREE.BufferAttribute(cols,3));geo.computeVertexNormals();
   const mat=new THREE.MeshStandardMaterial({map:detailTex,vertexColors:true,roughness:1,envMapIntensity:0.4,flatShading:!!MAP.flat});
   const m=new THREE.Mesh(geo,mat);m.receiveShadow=true;g.add(m);
   const mk=mapKey;
-  realTex(mat,MAP.tex,46,1,()=>{if(mk!==mapKey)return; // photo texture arrived: switch the colours to gentle tints
+  realTex(mat,MAP.tex,rep,1,()=>{if(mk!==mapKey)return; // photo texture arrived: switch the colours to gentle tints
     for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);MAP.tint(x,z,pos.getY(i),_c);const v=0.9+hash(x*3.1,z*2.7)*0.15;cols[i*3]=_c.r*v;cols[i*3+1]=_c.g*v;cols[i*3+2]=_c.b*v;}
     geo.attributes.color.needsUpdate=true;});
 }
+function buildGround(g){groundMesh(g,140,140,46,false);groundMesh(g,FINE,200,Math.round(FINE/3),true);}
 function ribbon(cf,W,y,x0,x1,n,A){
   const pos=[],uv=[],idx=[];
   for(let i=0;i<=n;i++){
     const x=x0+i*(x1-x0)/n,z=cf(x),t=(cf(x+0.01)-z)/0.01,l=Math.hypot(t,1),px=-t/l,pz=1/l;
-    for(let j=0;j<=A;j++){const o=W*(j/A-0.5);pos.push(x+px*o,y,z+pz*o);uv.push((x-x0)/3,j/A*W/3);}
+    const yy=typeof y==='function'?y(x):y;
+    for(let j=0;j<=A;j++){const o=W*(j/A-0.5);pos.push(x+px*o,yy,z+pz*o);uv.push((x-x0)/3,j/A*W/3);}
     if(i<n)for(let j=0;j<A;j++){const a=i*(A+1)+j,b=a+A+1;idx.push(a,b,a+1,a+1,b,b+1);}
   }
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
@@ -329,27 +333,28 @@ const MAPS={
       out.push(Math.random()<0.5?{x,z,kind:'block',size:rnd(0.8,1.4)}:{x,z,kind:'boulder',flat:Math.random(),size:1.1});}return out;},
     spawn(i){const a=Math.random()*6.28,r=i<14?rnd(0.8,3):rnd(1,13.5);return [Math.cos(a)*r,Math.sin(a)*r];}
   },
-  riu:{name:'La conca del riu',tex:'river_small_rocks',tint(x,z,y,c){const d=Math.abs(z-chan(x)),w=MAPS.riu.water(x,z);if(d<7)w<0.4?c.setRGB(0.62,0.62,0.6):c.setRGB(1,0.98,0.94);else c.setRGB(0.42,0.55,0.3);},desc:'Un llit de riu amb poca aigua',sky:[0x3d5f95,0xf3b88e,0xcfae90],fog:[0xcfae90,14,75],sun:[-0.42,0.15,-0.9],mountains:true,
-    snd:{water:1.4,sea:0,wind:0.8,leaves:1,birds:1.2,gulls:0,crickets:1,frogs:1.3,owl:0.6,cuckoo:1,pebbles:0},fauna:{fireflies:true},birds:0x2a2422,stones:110,
-    h(x,z){const d=Math.abs(z-chan(x));return d<7?0:Math.min(7,Math.pow(d-7,1.25)*0.45);},
-    wet:(x,z)=>STREAMS.some((s,k)=>Math.abs(z-streamZ(k,x))<s[1]/2),
-    water:(x,z)=>Math.min(...STREAMS.map((s,k)=>Math.abs(z-streamZ(k,x))-s[1]/2)),
-    fish(px){const k=Math.floor(Math.random()*3),x=px+rnd(-7,7);return [x,streamZ(k,x)];},
-    color(x,z,y,c){const d=Math.abs(z-chan(x)),n=hash(x,z)*0.08,w=MAPS.riu.water(x,z);
-      if(d<7)c.setHSL(0.09,0.1+n*0.3,(w<0.5?0.3:0.44)+n);else c.setHSL(0.24+n*0.3,0.35,0.22+n);},
+  riu:{name:'La conca del riu',desc:'Un rierol d’aigua clara entre pedres',tex:'river_small_rocks',
+    tint(x,z,y,c){const d=Math.abs(z-chan(x));if(d<0.55)c.setRGB(0.78,0.8,0.78);else if(d<1.35)c.setRGB(1,0.98,0.94);else c.setRGB(0.45,0.58,0.32);},
+    sky:[0x3d5f95,0xf3b88e,0xcfae90],fog:[0xcfae90,14,75],sun:[-0.42,0.15,-0.9],mountains:true,
+    snd:{water:1.7,sea:0,wind:0.8,leaves:1,birds:1.2,gulls:0,crickets:1,frogs:1.1,owl:0.6,cuckoo:1,pebbles:0},fauna:{fireflies:true},birds:0x2a2422,stones:80,
+    h(x,z){const d=Math.abs(z-chan(x)),b=-x*SLOPE;if(d<0.5)return b-0.075+d*0.06;if(d<1.3)return b-0.045+(d-0.5)*0.055;return b+Math.min(3,Math.pow(d-1.3,1.3)*0.35);},
+    wet:(x,z)=>Math.abs(z-chan(x))<0.47,water:(x,z)=>Math.abs(z-chan(x))-0.5,fish:null,
+    color(x,z,y,c){const d=Math.abs(z-chan(x)),n=hash(x,z)*0.08;if(d<0.5)c.setHSL(0.1,0.12,0.28+n);else if(d<1.35)c.setHSL(0.09,0.1+n*0.3,0.46+n);else c.setHSL(0.24+n*0.3,0.35,0.22+n);},
     build(g){
-      STREAMS.forEach((s,k)=>g.add(new THREE.Mesh(ribbon(x=>streamZ(k,x),s[1],0.025,-70,70,260,4),waterMat(0x8db3b8,0.06,0.003,0.78,1,1))));
-      addPebbles(g,2800,()=>{const x=rnd(-30,30);return [x,chan(x)+rnd(-7,7)];},0.02,0.1,0.35,0.8,0.1);
-      addGrass(g,7000,()=>{const x=rnd(-25,25),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(7.2,20);return Math.hypot(x,z)>26?null:[x,z];},0.2,0.29,0.2,0.36);
-      addGrass(g,900,()=>{const x=rnd(-25,25),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(6.2,7.8);return [x,z];},0.16,0.22,0.25,0.4,3.2);
-      addFlowers(g,260,()=>{const x=rnd(-20,20),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(7.5,18);return [x,z];});
-      addTrees(g,60,80,()=>{const x=rnd(-48,48),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(10,40);return Math.hypot(x,z)>50?null:[x,z];});
-      for(let i=0;i<8;i++){const x=rnd(-14,14);addGiant(g,x,chan(x)+rnd(-6,6),rnd(0.5,1));}
+      // clear, shallow water running downhill over the pebbles
+      g.add(new THREE.Mesh(ribbon(chan,1.0,x=>-x*SLOPE-0.028,-70,70,700,6),waterMat(0xd6ecef,0.22,0.0035,0.45,1,1)));
+      addPebbles(g,1800,()=>{const x=rnd(-22,22);return [x,chan(x)+rnd(-1.3,1.3)];},0.015,0.07,0.35,0.85,0.1);
+      for(let i=0;i<26;i++){const x=rnd(-16,16);addGiant(g,x,chan(x)+rnd(-0.45,0.45),rnd(0.12,0.3));}
+      addGrass(g,9000,()=>{const x=rnd(-22,22),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(1.45,16);return Math.hypot(x,z)>24?null:[x,z];},0.2,0.29,0.2,0.36);
+      addGrass(g,700,()=>{const x=rnd(-22,22),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(1.25,1.7);return [x,z];},0.16,0.22,0.25,0.4,2.6);
+      addFlowers(g,300,()=>{const x=rnd(-20,20),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(1.6,14);return [x,z];});
+      addTrees(g,70,90,()=>{const x=rnd(-48,48),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(4.5,40);return Math.hypot(x,z)>50||!spotFree(x,z,1)?null:[x,z];});
+      addBushes(g,40,()=>{const x=rnd(-16,16),z=chan(x)+(Math.random()<0.5?-1:1)*rnd(2.5,12);return Math.hypot(x,z)<3?null:[x,z];});
     },
-    bases(){const out=[];let tries=0;while(out.length<32&&tries++<900){const x=rnd(-13,13),z=chan(x)+rnd(-6.5,6.5);
-      if(out.some(b=>Math.hypot(b.x-x,b.z-z)<1.4)||Math.hypot(x,z)<1.2)continue;if(isWet(x,z)&&out.length%4)continue;
-      out.push({x,z,kind:'boulder',flat:Math.random(),size:rnd(0.9,1.3)});}return out;},
-    spawn(i){if(i<14){const a=Math.random()*6.28,r=rnd(0.8,3);return [Math.cos(a)*r,Math.sin(a)*r];}const x=rnd(-14,14);return [x,chan(x)+rnd(-7,7)];}
+    bases(){const out=[];let tries=0;while(out.length<26&&tries++<900){const x=rnd(-13,13),side=Math.random()<0.5?-1:1,inBed=out.length<14,z=chan(x)+side*(inBed?rnd(0.6,1.2):rnd(1.6,6));
+      if(out.some(b=>Math.hypot(b.x-x,b.z-z)<1.3)||Math.hypot(x,z)<1.2||!spotFree(x,z,0.3))continue;
+      out.push({x,z,kind:'boulder',flat:Math.random(),size:inBed?rnd(0.8,1.1):rnd(1,1.3)});}return out;},
+    spawn(i){if(i<14){const a=Math.random()*6.28,r=rnd(0.8,3);return [Math.cos(a)*r,Math.sin(a)*r];}const x=rnd(-14,14),side=Math.random()<0.5?-1:1;return [x,chan(x)+side*(i%2?rnd(0.55,1.25):rnd(1.4,6))];}
   },
   platja:{name:'La platja de pedres',tex:'large_pebbles',tint(x,z,y,c){const d=z-shoreZ(x);if(d<0)c.setRGB(0.45,0.5,0.5);else if(z>22)c.setRGB(0.85,0.75,0.62);else if(d<1.2)c.setRGB(0.7,0.7,0.7);else c.setRGB(1,1,1);},desc:'Còdols, roques gegants i mar',sky:[0x3a6aa8,0xf6c49c,0xbfc8cc],fog:[0xc2c9cc,24,130],sun:[-0.2,0.1,-1],mountains:false,
     snd:{water:0,sea:1,wind:1.2,leaves:0,birds:0,gulls:1,crickets:0,frogs:0,owl:0,cuckoo:0,pebbles:0.4},fauna:{},birds:0xf2f2ee,stones:100,
@@ -409,7 +414,7 @@ function drawWelcome(){
   let y=wrap(g,'Aquesta és la simulació de la meditació del bosc de les pedres dretes. Respira a poc a poc, escolta el lloc i busca l’equilibri de cada pedra.',W/2,232,860,40);
   g.textAlign='left';g.fillStyle='#f2b45c';g.font='600 32px Outfit, sans-serif';g.fillText('Com funciona',90,y+22);
   g.fillStyle='#eef0e6';g.font='400 28px Outfit, sans-serif';
-  const items=['Agafa cada pedra amb les dues mans (tanca-les o prem els dos gallets). Apunta amb el raig per atraure-la de lluny.',
+  const items=['Toca la pedra amb les dues mans, una a cada banda, i tanca-les (o prem els dos gallets) per agafar-la. Quan toques una pedra o el terra, el comandament vibra.',
     'Mou i inclina les mans: la pedra gira i s\u2019inclina com tu vulguis.',
     'Baixa la punta fins a tocar una roca o una pedra dreta: apareixerà un nivell. Inclina la pedra fins que el punt taronja entri al cercle verd.',
     'Aguanta-la quieta dins del cercle i s\u2019assentarà sola: equilibri perfecte! També la pots deixar anar quan vulguis.',
@@ -817,7 +822,8 @@ function updateInputs(){
     if(!handOk){inp.grip.getWorldPosition(inp.pos);inp.grip.getWorldQuaternion(inp.q);inp.closed=false;}
     inp.vh.root.visible=xr&&!inp.isHand&&!!inp.gp;
     if(inp.vh.root.visible){const bs=inp.gp.buttons;poseHand(inp.vh,inp.sel||inp.sq?1:0.25+0.45*(bs[0]?.value||0)+0.3*(bs[1]?.value||0));}
-    inp.line.visible=!held&&!tpActive;
+    if(xr&&sign&&!held&&!MP.m.visible){aim(inp);inp.signHit=!!raycaster.intersectObject(sign,true)[0];}else inp.signHit=false;
+    inp.line.visible=xr&&!held&&!tpActive&&(MP.m.visible||inp.signHit);
     inp.down=inp.sel||inp.sq||inp.closed;
   }
 }
@@ -842,6 +848,28 @@ function updateSpark(dt){if(spT<=0)return;spT-=dt;spark.material.opacity=Math.ma
   for(let i=0;i<SPN;i++){spPos[i*3]+=spVel[i].x*dt;spPos[i*3+1]+=spVel[i].y*dt;spPos[i*3+2]+=spVel[i].z*dt;spVel[i].y-=0.3*dt;}spGeo.attributes.position.needsUpdate=true;}
 const perfectSound=()=>{tone(784,782,0.018,0.9,'sine',0,0,0.6,0.06);tone(988,985,0.014,0.9,'sine',0.12,0,0.6,0.06);tone(1175,1172,0.01,1.1,'sine',0.24,0,0.7,0.06);};
 
+// Touch: how far a hand is from a stone's surface; touching makes the controller vibrate, a fast hand knocks a standing stone over
+const _ta=new V(),_tb=new V(),_ts=new V(),_tp=new V(),_tv=new V();
+function stoneDist(st,p){tipW(st,-1,_ta);tipW(st,1,_tb);_ts.subVectors(_tb,_ta);
+  const t=THREE.MathUtils.clamp(_ts.dot(_tp.subVectors(p,_ta))/Math.max(1e-6,_ts.lengthSq()),0,1);
+  return _tp.copy(_ta).addScaledVector(_ts,t).distanceTo(p)-st.r;}
+function updateTouch(dt,now){
+  for(const inp of inputs){
+    if(!inp.prev){inp.prev=inp.pos.clone();continue;}
+    _tv.subVectors(inp.pos,inp.prev).divideScalar(Math.max(dt,1e-3));inp.prev.copy(inp.pos);const speed=_tv.length();
+    let touching=null,depth=0;
+    for(const st of stones){if((st.state!=='lying'&&st.state!=='standing')||st===held)continue;const d=stoneDist(st,inp.pos);if(d<0.02){touching=st;depth=0.02-d;break;}}
+    if(touching){
+      if(inp.touch!==touching){inp.touch=touching;buzz(inp.gp,0.75,35);clack(0.05);}
+      if(touching.state==='standing'&&speed>0.9&&!held){const d=new V(_tv.x,0,_tv.z);if(d.lengthSq()<1e-6)d.set(1,0,0);startTopple(touching,touching.pivot.clone(),d.normalize());thud();}
+      else if(now-(inp.tbz||0)>70){inp.tbz=now;buzz(inp.gp,Math.min(0.65,0.15+depth*15+speed*0.3),45);}
+    }else{
+      inp.touch=null;
+      if(inp.pos.y<groundH(inp.pos.x,inp.pos.z)+0.04&&now-(inp.tbz||0)>110){inp.tbz=now;buzz(inp.gp,0.12+Math.min(0.3,speed*0.3),40);}
+    }
+  }
+}
+
 // Two-handed holding: the stone follows the position and the rotation of both hands
 function handYaw(){
   let L=inputs[0].pos,R=inputs[1].pos;
@@ -851,21 +879,14 @@ function handYaw(){
 const qAvg=new Q(),qB=new Q();
 function handsQuat(out){out.copy(inputs[0].q);qB.copy(inputs[1].q);if(out.dot(qB)<0){qB.x*=-1;qB.y*=-1;qB.z*=-1;qB.w*=-1;}return out.slerp(qB,0.5);}
 function tryGrab(){
-  const a=inputs[0].pos,b=inputs[1].pos,mid=tmp.copy(a).add(b).multiplyScalar(0.5);
+  const a=inputs[0].pos,b=inputs[1].pos;
   let bst=null,bd=1e9;
-  for(const s of stones){
-    if(s.state==='held')continue;
-    const reach=s.r+0.22;
-    if(s.mesh.position.distanceTo(a)<reach&&s.mesh.position.distanceTo(b)<reach){const d=s.mesh.position.distanceTo(mid);if(d<bd){bd=d;bst=s;}}
+  for(const st of stones){
+    if(st.state==='held')continue;
+    const da=stoneDist(st,a),db=stoneDist(st,b);
+    if(da<0.06&&db<0.06&&da+db<bd){bd=da+db;bst=st;}
   }
   magnet=false;
-  if(!bst){
-    for(const inp of inputs){
-      aim(inp);
-      const hit=raycaster.intersectObjects(stones.filter(s=>s.state!=='held').map(s=>s.mesh))[0];
-      if(hit){bst=stones.find(s=>s.mesh===hit.object);magnet=true;break;}
-    }
-  }
   if(!bst)return;
   collapseAbove(bst);bst.state='held';bst.below=null;bst.drop=null;bst.settle=0;held=bst;
   bst.qOff=handsQuat(qAvg).clone().invert().multiply(new Q().setFromEuler(new THREE.Euler(0,handYaw(),0)));
@@ -1076,7 +1097,7 @@ renderer.setAnimationLoop(()=>{
   updateFauna(dt,t);
   ambience(t,dt);
   updatePanels(t,dt);
-  if(xr)updateHold(dt,now,t);
+  if(xr){updateHold(dt,now,t);updateTouch(dt,now);}
   updateSpark(dt);
   for(const inp of inputs){
     const bs=inp.gp?.buttons||[],a=!inp.isHand&&!!bs[4]?.pressed,b=!inp.isHand&&!!bs[5]?.pressed;
